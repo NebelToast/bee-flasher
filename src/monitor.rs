@@ -28,16 +28,11 @@ impl SerialMonitor {
 
     pub fn serial_loop(mut self) -> Result<(), Box<dyn std::error::Error>> {
         loop {
-            match self.port.read(&mut self.buf) {
-                Ok(n) if n > 0 => {
-                    self.stdout.write_all(&self.buf[..n])?;
-                    self.stdout.flush()?;
-                }
-                Ok(_) => {}
-                Err(ref e) if e.kind() == io::ErrorKind::TimedOut => {}
-                Err(e) => return Err(e.into()),
-            }
+            let n = self.port.read(&mut self.buf)?;
+            self.stdout.write_all(&self.buf[..n])?;
+            self.stdout.flush()?;
         }
+
     }
 }
 
