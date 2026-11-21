@@ -5,6 +5,7 @@ edition = "2024"
 
 
 [dependencies]
+clap = { version = "4.5", features = ["derive"] }
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 serialport = { version = "4.10.1", default-features = false }
 rpi-pal = "0.22.3"

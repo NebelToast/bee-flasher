@@ -11,17 +11,15 @@ pub struct FirmwareFlasher {
 }
 
 impl FirmwareFlasher {
-    pub fn new(connection: Connection) -> Self {
-        let flasher = Flasher::connect(connection, true, true, false, None, Some(460_800))
-            .expect("Connection struct was invalid");
-        Self { flasher }
+    pub fn new(connection: Connection, baud: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        let flasher = Flasher::connect(connection, true, true, false, None, Some(baud))?;
+        Ok(Self { flasher })
     }
 
-    pub fn from_port(port_path: &str) -> Self {
+    pub fn from_port(port_path: &str, baud: u32) -> Result<Self, Box<dyn std::error::Error>> {
         let serial = serialport::new(port_path, 115_200)
             .timeout(Duration::from_secs(3))
-            .open_native()
-            .expect("Port isn't valid");
+            .open_native()?;
 
         let dummy_port_info = UsbPortInfo {
             vid: 0,
@@ -39,18 +37,18 @@ impl FirmwareFlasher {
             115_200,
         );
 
-        Self::new(connection)
+        Self::new(connection, baud)
     }
 
     pub fn flash_firmware(
-        mut self,
+        &mut self,
         addr: u32,
         data: &[u8],
     ) -> Result<(), Box<dyn std::error::Error>> {
-        println!("Writinh {} Bytes to adress {:#x}", data.len(), addr);
+        eprintln!("Writing {} bytes to address {:#x}...", data.len(), addr);
         self.flasher
             .write_bin_to_flash(addr, data, &mut DefaultProgressCallback)?;
-        println!("Flash worked");
+        eprintln!("Flash succeeded.");
         Ok(())
     }
 }
