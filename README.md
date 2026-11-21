@@ -1,19 +1,22 @@
 # flash_firmware
 
-An automated hardware-in-the-loop ESP32 firmware flasher and serial monitor written in Rust, running directly on a Raspberry Pi. It controls the ESP32 strapping pins via Raspberry Pi GPIO, flashes the firmware binary over hardware UART (`/dev/serial0`), and immediately attaches a live serial monitor.
+An automated hardware-in-the-loop ESP32 firmware flasher, serial monitor, and Unity test runner written in Rust, running directly on a Raspberry Pi. It controls the ESP32 strapping pins via Raspberry Pi GPIO, flashes the firmware binary over hardware UART (`/dev/serial0`), and streams serial output live to `stdout`.
 
 ## Features
 
 - **Automated Bootloader Entry:** Drives the ESP32 `EN` (reset) and `GPIO0` (boot) pins via Raspberry Pi GPIO (`rpi-pal`) so no physical button presses are required.
 - **High-Speed UART Flashing:** Connects to the ESP32 ROM bootloader over `/dev/serial0` at `115,200` baud, uploads the RAM flasher stub, and writes firmware at `460,800` baud via `espflash`.
-- **Built-in Serial Monitor:** Releases `GPIO0`, resets the ESP32 into application mode, and pipes `/dev/serial0` output directly to `stdout`.
+- **Built-in Serial Monitor:** Opens `/dev/serial0` before resetting the ESP32 so zero boot bytes are missed, then pipes UART logs directly to `stdout`.
+- **Unity Test Runner Mode (`test`):** Flashes a Unity test firmware, streams UART output live until Unity prints its summary (`OK` / `FAIL`) or times out, and returns a clean exit code — ideal for PlatformIO remote hardware tests over SSH or CI/CD pipelines.
+- **Configurable CLI:** Pins, serial port, baud rate, firmware path, flash offset, and timeout can all be overridden via CLI flags.
 
 ## Tech Stack
 
 - **Language:** Rust (2024 Edition)
-- **Target:** Raspberry Pi (Linux) -> ESP32
+- **Target:** Raspberry Pi (Linux / AArch64) -> ESP32
 - **GPIO Control:** `rpi-pal`
 - **Flashing & Serial:** `espflash`, `serialport`
+- **CLI:** `clap`
 
 ## Hardware Wiring
 
@@ -27,29 +30,71 @@ An automated hardware-in-the-loop ESP32 firmware flasher and serial monitor writ
 
 ## Installation
 
-1. Ensure [Rust and Cargo](https://www.rust-lang.org/tools/install) are installed directly on the Raspberry Pi.
+1. Ensure [Rust and Cargo](https://www.rust-lang.org/tools/install) are installed on the Raspberry Pi (or cross-compile for `aarch64-unknown-linux-gnu` using the included `flake.nix` + `cargo-zigbuild`).
 2. Enable hardware UART (`/dev/serial0`) and disable the Linux serial login shell (e.g. via `raspi-config`), and ensure your user has access to GPIO (`gpio` group) and UART (`dialout` group).
-3. Place the compiled ESP32 application binary as `firmware.bin` in the project root (flashed at offset `0x10000`).
+3. Build the release binary:
+   ```bash
+   cargo build --release
+   ```
 
 ## Usage
 
-Build and run directly on the Raspberry Pi:
+### Flash & Monitor (`flash`, default)
 
 ```bash
-cargo run --release
+# Flash firmware.bin to 0x10000 and open serial monitor (default subcommand)
+./flash_firmware
+./flash_firmware flash --firmware firmware.bin --offset 0x10000
+
+# Flash and reset without staying attached to serial monitor
+./flash_firmware flash --firmware firmware.bin --no-monitor
 ```
 
-Or build the release binary first and execute it directly:
+### Run Unity Hardware Tests (`test`)
 
 ```bash
-cargo build --release
-./target/release/flash_firmware
+# Standalone / CI mode: exits 0 on Unity OK, 1 on FAIL or timeout
+./flash_firmware test --firmware firmware.bin --timeout 60
+
+# PlatformIO mode: exits 0 whenever Unity finishes cleanly so PlatformIO parses PASS/FAIL itself
+./flash_firmware test --pio-mode --firmware firmware.bin --timeout 90
 ```
 
-The tool will automatically put the ESP32 into ROM bootloader mode, flash `firmware.bin` to `0x10000`, reset the chip into normal execution mode, and stream UART logs (`115,200` baud) to `stdout`.
+### Global Options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--port <PATH>` | `/dev/serial0` | Serial device wired to ESP32 UART0 |
+| `--reset-pin <BCM>` | `18` | Raspberry Pi BCM GPIO wired to ESP32 `EN`/`RESET` |
+| `--boot-pin <BCM>` | `17` | Raspberry Pi BCM GPIO wired to ESP32 `GPIO0`/`BOOT` |
+| `--baud <RATE>` | `460800` | Flashing baud rate after ROM stub handshake |
+
+## PlatformIO Remote Hardware Testing (over SSH)
+
+You can run `pio test` locally on your machine without installing PlatformIO on the Raspberry Pi. PlatformIO builds the test firmware locally, copies it to the Pi via `scp`, and streams Unity results back over `ssh`:
+
+```ini
+[env:test-my-module-pi]
+extends = env:test-my-module
+upload_protocol = custom
+upload_command = scp $SOURCE user@raspberrypi:~/firmware.bin
+test_testing_command =
+    ssh
+    user@raspberrypi
+    ~/flash_firmware test --pio-mode --firmware firmware.bin --timeout 90
+```
+
+Then run:
+
+```bash
+pio test -e test-my-module-pi
+```
+
+`--pio-mode` ensures `flash_firmware` returns exit code `0` after a clean Unity run (even when a test fails), allowing PlatformIO to parse and display the individual `FAILED` test cases instead of aborting with `ERRORED` — while `pio test` itself still exits non-zero on failure.
 
 ## Modules
 
-- **`src/gpio.rs` (`GpioSetup`)**: Controls `EN` and `GPIO0` timing sequences to enter and exit bootloader mode.
-- **`src/flasher.rs` (`FirmwareFlasher`)**: Connects to `/dev/serial0` via `espflash` and writes `firmware.bin` at `0x10000`.
-- **`src/monitor.rs` (`SerialMonitor`)**: Streams raw UART output from `/dev/serial0` (`115,200` baud) to `stdout`.
+- **`src/main.rs`**: `clap` CLI (`flash` / `test` subcommands), orchestration, and exit-code handling.
+- **`src/gpio.rs` (`GpioSetup`)**: Controls `EN` and `GPIO0` timing sequences to enter and exit bootloader mode (with `Drop` guard releasing `GPIO0` HIGH on panic/exit).
+- **`src/flasher.rs` (`FirmwareFlasher`)**: Connects to the serial port via `espflash` and writes firmware binaries to the target flash offset.
+- **`src/monitor.rs` (`SerialMonitor`)**: Streams raw UART output (`115,200` baud) to `stdout` (`serial_loop`) or runs line-buffered Unity test monitoring with timeout handling (`run_unity_tests`).
