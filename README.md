@@ -8,6 +8,7 @@ An automated hardware-in-the-loop ESP32 firmware flasher, serial monitor, and Un
 - **High-Speed UART Flashing:** Connects to the ESP32 ROM bootloader over `/dev/serial0` at `115,200` baud, uploads the RAM flasher stub, and writes firmware at `460,800` baud via `espflash`.
 - **Built-in Serial Monitor:** Opens `/dev/serial0` before resetting the ESP32 so zero boot bytes are missed, then pipes UART logs directly to `stdout`.
 - **Unity Test Runner Mode (`test`):** Flashes a Unity test firmware, streams UART output live until Unity prints its summary (`OK` / `FAIL`) or times out, and returns a clean exit code — ideal for PlatformIO remote hardware tests over SSH or CI/CD pipelines.
+- **Cable Wiring Self-Test (`cable`):** Automatically verifies `GND`, `EN/RESET`, `ESP32 TX -> Pi RX`, `GPIO0/BOOT`, and `Pi TX -> ESP32 RX` step-by-step and reports which wire is disconnected or miswired.
 - **Configurable CLI:** Pins, serial port, baud rate, firmware path, flash offset, and timeout can all be overridden via CLI flags.
 
 ## Tech Stack
@@ -60,6 +61,17 @@ An automated hardware-in-the-loop ESP32 firmware flasher, serial monitor, and Un
 ./flash_firmware test --pio-mode --firmware firmware.bin --timeout 90
 ```
 
+### Verify Hardware Wiring (`cable`)
+
+```bash
+./flash_firmware cable
+```
+
+Runs three automated checks without flashing:
+1. Pulses `EN`/`RESET` with `GPIO0` HIGH and waits for the ESP32 boot banner (`rst:0x...` / `boot:0x...`) → verifies `GND`, `RESET`, and `ESP32 TX -> Pi RX`.
+2. Pulls `GPIO0` LOW, pulses `RESET`, and checks for `DOWNLOAD_BOOT` → verifies `BOOT`.
+3. Performs an `espflash` ROM bootloader handshake, then reboots the ESP32 back to normal mode → verifies `Pi TX -> ESP32 RX`.
+
 ### Global Options
 
 | Flag | Default | Description |
@@ -94,7 +106,7 @@ pio test -e test-my-module-pi
 
 ## Modules
 
-- **`src/main.rs`**: `clap` CLI (`flash` / `test` subcommands), orchestration, and exit-code handling.
-- **`src/gpio.rs` (`GpioSetup`)**: Controls `EN` and `GPIO0` timing sequences to enter and exit bootloader mode (with `Drop` guard releasing `GPIO0` HIGH on panic/exit).
+- **`src/main.rs`**: `clap` CLI (`flash` / `test` / `cable` subcommands), orchestration, and exit-code handling.
+- **`src/gpio.rs` (`GpioSetup`)**: Controls `EN` and `GPIO0` timing sequences to enter/exit bootloader mode (with `Drop` guard releasing `GPIO0` HIGH on panic/exit) and implements the `test_rx_rst` / `test_boot` wiring checks.
 - **`src/flasher.rs` (`FirmwareFlasher`)**: Connects to the serial port via `espflash` and writes firmware binaries to the target flash offset.
 - **`src/monitor.rs` (`SerialMonitor`)**: Streams raw UART output (`115,200` baud) to `stdout` (`serial_loop`) or runs line-buffered Unity test monitoring with timeout handling (`run_unity_tests`).
