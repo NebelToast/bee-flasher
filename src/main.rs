@@ -53,6 +53,7 @@ enum Commands {
         #[arg(long)]
         pio_mode: bool,
     },
+    Cable,
 }
 
 fn parse_offset(s: &str) -> Result<u32, String> {
@@ -118,6 +119,18 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } else {
                 Ok(ExitCode::FAILURE)
             }
+        }
+        Commands::Cable => {
+            gpio.test_rx_rst(&cli.port)?;
+            println!("RX and RST is working");
+            gpio.test_boot(&cli.port)?;
+            println!("BOOT is working");
+            let tx_res = FirmwareFlasher::from_port(&cli.port, 115_200);
+            gpio.exit_flashingmode();
+            tx_res.map_err(|e| format!("TX connection failed (check Pi TX -> ESP32 RX): {e}"))?;
+            println!("TX worked, everything is connected right");
+
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
