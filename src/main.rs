@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use flasher::FirmwareFlasher;
 use gpio::GpioSetup;
 use monitor::SerialMonitor;
-use std::{fs, path::PathBuf, process::ExitCode};
+use std::{fs, path::PathBuf, process::ExitCode, thread, time::Duration};
 
 #[derive(Parser)]
 #[command(name = "flash_firmware", about = "ESP32 hardware flasher")]
@@ -65,6 +65,27 @@ fn parse_offset(s: &str) -> Result<u32, String> {
     }
 }
 
+fn connect_flasher_with_retry(
+    gpio: &mut GpioSetup,
+    port: &str,
+    baud: u32,
+    attempts: u8,
+) -> Result<FirmwareFlasher, Box<dyn std::error::Error>> {
+    let mut last_err = None;
+    for attempt in 1..=attempts {
+        gpio.enter_flashingmode();
+        match FirmwareFlasher::from_port(port, baud) {
+            Ok(flasher) => return Ok(flasher),
+            Err(err) => {
+                eprintln!("Bootloader handshake attempt {attempt}/{attempts} failed: {err}");
+                last_err = Some(err);
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+    Err(last_err.unwrap())
+}
+
 fn flash_binary(
     gpio: &mut GpioSetup,
     port: &str,
@@ -73,8 +94,7 @@ fn flash_binary(
     offset: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bin_data = fs::read(firmware)?;
-    gpio.enter_flashingmode();
-    let mut flasher = FirmwareFlasher::from_port(port, baud)?;
+    let mut flasher = connect_flasher_with_retry(gpio, port, baud, 3)?;
     flasher.flash_firmware(offset, &bin_data)?;
     Ok(())
 }

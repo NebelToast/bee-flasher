@@ -59,6 +59,12 @@ impl SerialMonitor {
                     let text = String::from_utf8_lossy(&line_bytes);
                     let text = text.trim();
 
+                    if text.contains("Guru Meditation Error")
+                        || text.contains("abort() was called")
+                    {
+                        return Err(format!("ESP32 crashed during test run: {text}").into());
+                    }
+
                     if saw_summary && !text.is_empty() {
                         return Ok(text == "OK");
                     }
