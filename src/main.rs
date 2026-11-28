@@ -52,6 +52,9 @@ enum Commands {
 
         #[arg(long)]
         pio_mode: bool,
+
+        #[arg(long)]
+        junit: Option<PathBuf>,
     },
     Cable,
 }
@@ -128,12 +131,13 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             offset,
             timeout,
             pio_mode,
+            junit,
         } => {
             flash_binary(&mut gpio, &cli.port, cli.baud, &firmware, offset)?;
             let monitor = SerialMonitor::from_port(&cli.port, 115_200)?;
             gpio.exit_flashingmode();
 
-            let passed = monitor.run_unity_tests(timeout)?;
+            let passed = monitor.run_unity_tests(timeout, junit.as_deref())?;
             if passed || pio_mode {
                 Ok(ExitCode::SUCCESS)
             } else {
